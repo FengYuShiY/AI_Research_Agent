@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  backend:
+    build: ./backend
+    container_name: ai_backend
+    env_file:
+      - .env
+    ports:
+      - "8000:8000"
+    restart: always
+
+  frontend:
+    build: ./frontend
+    container_name: ai_frontend
+    ports:
+      - "8080:80"  # 把前端暴露在 8080 端口
+    depends_on:
+      - backend
+    restart: always

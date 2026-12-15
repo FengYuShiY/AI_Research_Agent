@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>多智能体智能投研系统</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/marked/marked.min.js"></script>
+    <style>
+        ::-webkit-scrollbar { width: 8px; }
+        ::-webkit-scrollbar-track { background: #1f2937; }
+        ::-webkit-scrollbar-thumb { background: #4b5563; border-radius: 4px; }
+        .report-content h1, .report-content h2, .report-content h3 { color: #f3f4f6; font-weight: bold; margin-top: 1.5em; margin-bottom: 0.5em; }
+        .report-content h1 { font-size: 1.5rem; border-bottom: 1px solid #374151; padding-bottom: 0.5rem; }
+        .report-content h2 { font-size: 1.25rem; }
+        .report-content h3 { font-size: 1.1rem; }
+        .report-content p { margin-bottom: 1em; line-height: 1.75; }
+        .report-content ul { list-style-type: disc; padding-left: 1.5em; margin-bottom: 1em; }
+        .report-content li { margin-bottom: 0.5em; }
+        .report-content strong { color: #60a5fa; }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 h-screen flex overflow-hidden font-sans">
+
+    <!-- 左侧控制台 -->
+    <aside class="w-1/3 bg-gray-800 border-r border-gray-700 p-6 flex flex-col shadow-xl z-10">
+        <div class="mb-8">
+            <h1 class="text-2xl font-bold text-white mb-2 flex items-center gap-2">
+                <span class="text-3xl">🤖</span> 多智能体投研
+            </h1>
+            <p class="text-sm text-gray-400">基于 LangGraph 的自动化行业分析报告生成系统</p>
+        </div>
+
+        <div class="flex-1">
+            <label class="block text-sm font-medium text-gray-300 mb-2">分析标的</label>
+            <textarea id="task-input" rows="4"
+                class="w-full bg-gray-900 border border-gray-700 rounded-xl p-3 text-white focus:outline-none focus:border-blue-500 focus:ring-1 focus:ring-blue-500 transition-all resize-none"
+                placeholder="例如：帮我分析一下2024年新能源汽车行业的发展趋势，并给出投资建议。"></textarea>
+
+            <button id="generate-btn" class="w-full mt-4 bg-blue-600 hover:bg-blue-500 text-white font-semibold py-3 rounded-xl transition-colors flex items-center justify-center gap-2">
+                <svg class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M13 10V3L4 14h7v7l9-11h-7z"></path></svg>
+                启动多智能体分析
+            </button>
+
+            <!-- 沉稳版：高亮状态卡片 -->
+            <div id="status-card" class="hidden mt-6 bg-gray-900 border border-gray-700 rounded-xl p-4 shadow-inner transition-all duration-300">
+                <div class="flex items-center gap-3">
+                    <!-- 静态图标 -->
+                    <div id="status-icon" class="text-2xl">⏳</div>
+                    <div class="flex-1">
+                        <div class="text-xs text-gray-500 mb-1 tracking-wider uppercase font-semibold">Agent Status</div>
+                        <div id="status-text" class="text-blue-400 font-bold text-sm leading-relaxed">正在初始化...</div>
+                    </div>
+                </div>
+                <!-- 装饰性的进度条 (无闪烁) -->
+                <div class="w-full bg-gray-700 h-1 mt-4 rounded-full overflow-hidden">
+                    <div id="progress-bar" class="bg-blue-500 h-full w-full transition-all duration-500"></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="text-xs text-gray-500 text-center mt-4">
+            Powered by DeepSeek + Bocha Search
+        </div>
+    </aside>
+
+    <!-- 右侧报告展示区 -->
+    <main class="flex-1 bg-gray-900 p-8 overflow-y-auto relative">
+        <div class="max-w-4xl mx-auto bg-gray-800 border border-gray-700 rounded-2xl p-8 shadow-2xl min-h-full">
+            <div id="report-container" class="report-content text-gray-300">
+                <div class="flex flex-col items-center justify-center h-64 text-gray-500">
+                    <svg class="w-16 h-16 mb-4 text-gray-600" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"></path></svg>
+                    <p>请在左侧输入分析任务，启动智能体生成报告</p>
+                </div>
+            </div>
+        </div>
+    </main>
+
+    <script>
+        const taskInput = document.getElementById('task-input');
+        const generateBtn = document.getElementById('generate-btn');
+        const reportContainer = document.getElementById('report-container');
+
+        const statusCard = document.getElementById('status-card');
+        const statusText = document.getElementById('status-text');
+        const statusIcon = document.getElementById('status-icon');
+
+        const threadId = 'report_' + Math.random().toString(36).substring(2, 9);
+
+        generateBtn.addEventListener('click', async () => {
+            const task = taskInput.value.trim();
+            if (!task) return alert('请输入分析任务！');
+
+            // UI 状态复位
+            generateBtn.disabled = true;
+            generateBtn.classList.add('opacity-50', 'cursor-not-allowed');
+
+            statusCard.classList.remove('hidden');
+            statusText.innerHTML = '正在建立 SSE 连接...';
+            statusText.className = 'text-blue-400 font-bold text-sm leading-relaxed';
+            statusIcon.innerHTML = '⏳';
+
+            reportContainer.innerHTML = `
+                <div class="flex flex-col items-center justify-center h-64 text-blue-400">
+                    <svg class="animate-spin w-10 h-10 mb-4" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24"><circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle><path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path></svg>
+                    <p>报告生成需要较长时间，请观察左侧状态卡片...</p>
+                </div>`;
+
+            try {
+                const response = await fetch('/api/chat', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ message: task, thread_id: threadId })
+                });
+
+                const reader = response.body.getReader();
+                const decoder = new TextDecoder('utf-8');
+
+                while (true) {
+                    const { done, value } = await reader.read();
+                    if (done) break;
+
+                    const chunk = decoder.decode(value, { stream: true });
+                    const lines = chunk.split('\n\n');
+
+                    for (const line of lines) {
+                        if (line.startsWith('data: ')) {
+                            const dataStr = line.replace('data: ', '');
+                            if (dataStr === '[DONE]') break;
+
+                            try {
+                                const data = JSON.parse(dataStr);
+
+                                if (data.type === 'status') {
+                                    // 每次状态更新时，平滑地改变文字和图标，去除所有闪烁动画
+                                    statusText.innerHTML = data.content;
+
+                                    if (data.content.includes("搜集数据")) {
+                                        statusIcon.innerHTML = '🔍';
+                                        statusText.className = 'text-blue-400 font-bold text-sm leading-relaxed';
+                                    } else if (data.content.includes("撰写")) {
+                                        statusIcon.innerHTML = '✍️';
+                                        statusText.className = 'text-green-400 font-bold text-sm leading-relaxed';
+                                    } else if (data.content.includes("打回")) {
+                                        statusIcon.innerHTML = '⚠️';
+                                        statusText.className = 'text-yellow-400 font-bold text-sm leading-relaxed';
+                                    } else if (data.content.includes("通过")) {
+                                        statusIcon.innerHTML = '✅';
+                                        statusText.className = 'text-green-500 font-bold text-sm leading-relaxed';
+                                    }
+                                }
+                                else if (data.type === 'report') {
+                                    reportContainer.innerHTML = marked.parse(data.content);
+                                    statusIcon.innerHTML = '🎉';
+                                    statusText.innerHTML = '报告生成完毕！';
+                                    statusText.className = 'text-green-500 font-bold text-sm leading-relaxed';
+                                }
+                                else if (data.type === 'error') {
+                                    reportContainer.innerHTML = `<p class="text-red-400">生成失败：${data.content}</p>`;
+                                    statusIcon.innerHTML = '❌';
+                                    statusText.innerHTML = '发生错误';
+                                    statusText.className = 'text-red-400 font-bold text-sm leading-relaxed';
+                                }
+                            } catch (e) {
+                                console.error("解析流数据出错", e);
+                            }
+                        }
+                    }
+                }
+            } catch (error) {
+                reportContainer.innerHTML = `<p class="text-red-400">网络请求失败：${error.message}</p>`;
+                statusText.innerHTML = '网络中断';
+            } finally {
+                generateBtn.disabled = false;
+                generateBtn.classList.remove('opacity-50', 'cursor-not-allowed');
+            }
+        });
+    </script>
+</body>
+</html>
