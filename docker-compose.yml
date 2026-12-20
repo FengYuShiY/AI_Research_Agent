@@ -1,20 +1,48 @@
 version: '3.8'
 
 services:
+  db:
+    image: postgres:15-alpine
+    container_name: ai_postgres
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: research_db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+    restart: always
+
   backend:
     build: ./backend
     container_name: ai_backend
     env_file:
       - .env
+    environment:
+      - DATABASE_URL=postgresql+psycopg2://postgres:postgres@db:5432/research_db
+      - LANGSMITH_TRACING=${LANGSMITH_TRACING}
+      - LANGSMITH_API_KEY=${LANGSMITH_API_KEY}
+      - LANGSMITH_PROJECT=${LANGSMITH_PROJECT}
+      - LANGSMITH_ENDPOINT=${LANGSMITH_ENDPOINT}
     ports:
       - "8000:8000"
+    depends_on:
+      db:
+        condition: service_healthy
     restart: always
 
   frontend:
     build: ./frontend
     container_name: ai_frontend
     ports:
-      - "8080:80"  # 把前端暴露在 8080 端口
+      - "8080:80"
     depends_on:
       - backend
     restart: always
+
+volumes:
+  pgdata:

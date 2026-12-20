@@ -3,3 +3,6 @@ uvicorn
 python-dotenv
 langchain-openai
 langgraph
+requests
+sqlalchemy
+psycopg2-binary
