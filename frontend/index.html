@@ -22,12 +22,41 @@
 </head>
 <body class="bg-gray-900 text-gray-200 h-screen flex overflow-hidden font-sans">
 
+    <!-- 登录遮罩 -->
+    <div id="login-overlay" class="fixed inset-0 z-50 bg-gray-950/90 backdrop-blur flex items-center justify-center">
+        <div class="w-96 bg-gray-800 border border-gray-700 rounded-2xl p-8 shadow-2xl">
+            <h2 class="text-2xl font-bold text-white mb-2">🔐 登录投研系统</h2>
+            <p class="text-xs text-gray-400 mb-6">默认演示账号：admin / admin123</p>
+
+            <label class="block text-sm text-gray-300 mb-1">用户名</label>
+            <input id="login-username" type="text" value="admin"
+                class="w-full mb-4 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+
+            <label class="block text-sm text-gray-300 mb-1">密码</label>
+            <input id="login-password" type="password" placeholder="请输入密码"
+                class="w-full mb-4 bg-gray-900 border border-gray-700 rounded-lg px-3 py-2 text-white focus:outline-none focus:border-blue-500">
+
+            <div id="login-error" class="text-red-400 text-xs mb-3 hidden"></div>
+
+            <button id="login-btn" class="w-full bg-blue-600 hover:bg-blue-500 text-white font-semibold py-2.5 rounded-xl transition-colors">
+                登录
+            </button>
+        </div>
+    </div>
+
     <aside class="w-1/3 bg-gray-800 border-r border-gray-700 p-6 flex flex-col shadow-xl z-10 overflow-y-auto">
-        <div class="mb-6">
-            <h1 class="text-2xl font-bold text-white mb-1 flex items-center gap-2">
-                <span class="text-3xl">🤖</span> 多智能体投研
-            </h1>
-            <p class="text-xs text-gray-400">LangGraph + DeepSeek + PostgreSQL</p>
+        <div class="mb-6 flex items-start justify-between">
+            <div>
+                <h1 class="text-2xl font-bold text-white mb-1 flex items-center gap-2">
+                    <span class="text-3xl">🤖</span> 多智能体投研
+                </h1>
+                <p class="text-xs text-gray-400">LangGraph + DeepSeek + PostgreSQL</p>
+            </div>
+            <button id="logout-btn" class="text-xs text-gray-400 hover:text-red-400">退出</button>
+        </div>
+
+        <div class="text-xs text-gray-500 mb-4">
+            当前用户：<span id="current-user" class="text-gray-300 font-medium"></span>
         </div>
 
         <div>
@@ -88,6 +117,14 @@
     </main>
 
     <script>
+        const loginOverlay = document.getElementById('login-overlay');
+        const loginUsername = document.getElementById('login-username');
+        const loginPassword = document.getElementById('login-password');
+        const loginBtn = document.getElementById('login-btn');
+        const loginError = document.getElementById('login-error');
+        const logoutBtn = document.getElementById('logout-btn');
+        const currentUserEl = document.getElementById('current-user');
+
         const taskInput = document.getElementById('task-input');
         const generateBtn = document.getElementById('generate-btn');
         const reportContainer = document.getElementById('report-container');
@@ -102,6 +139,39 @@
         let historyCache = [];
         let isGenerating = false;
 
+        let authToken = localStorage.getItem('auth_token') || '';
+        let currentUser = localStorage.getItem('auth_user') || '';
+
+        function authHeaders(extra = {}) {
+            return {
+                ...extra,
+                'Authorization': `Bearer ${authToken}`
+            };
+        }
+
+        function showLogin() {
+            loginOverlay.classList.remove('hidden');
+            loginOverlay.classList.add('flex');
+        }
+
+        function hideLogin() {
+            loginOverlay.classList.add('hidden');
+            loginOverlay.classList.remove('flex');
+        }
+
+        function forceLogout(msg = '') {
+            authToken = '';
+            currentUser = '';
+            localStorage.removeItem('auth_token');
+            localStorage.removeItem('auth_user');
+            currentUserEl.innerText = '';
+            showLogin();
+            if (msg) {
+                loginError.innerText = msg;
+                loginError.classList.remove('hidden');
+            }
+        }
+
         function showHistoryNotice(msg) {
             historyNoticeContainer.innerHTML = `
                 <div class="p-2 mb-2 text-yellow-400 bg-yellow-900/30 border border-yellow-700 rounded text-xs">
@@ -113,9 +183,65 @@
             }, 3000);
         }
 
-        async function loadHistory() {
+        async function login() {
+            const username = loginUsername.value.trim();
+            const password = loginPassword.value.trim();
+            loginError.classList.add('hidden');
+
+            if (!username || !password) {
+                loginError.innerText = '请输入用户名和密码';
+                loginError.classList.remove('hidden');
+                return;
+            }
+
             try {
-                const res = await fetch('/api/reports');
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ username, password })
+                });
+
+                const data = await res.json();
+                if (!res.ok) {
+                    throw new Error(data.detail || '登录失败');
+                }
+
+                authToken = data.access_token;
+                currentUser = data.username;
+                localStorage.setItem('auth_token', authToken);
+                localStorage.setItem('auth_user', currentUser);
+
+                currentUserEl.innerText = currentUser;
+                hideLogin();
+                loadHistory();
+            } catch (e) {
+                loginError.innerText = e.message;
+                loginError.classList.remove('hidden');
+            }
+        }
+
+        loginBtn.addEventListener('click', login);
+        loginPassword.addEventListener('keypress', (e) => {
+            if (e.key === 'Enter') login();
+        });
+
+        logoutBtn.addEventListener('click', () => {
+            forceLogout();
+        });
+
+        async function loadHistory() {
+            if (!authToken) return;
+
+            try {
+                const res = await fetch('/api/reports', {
+                    headers: authHeaders()
+                });
+
+                if (res.status === 401) {
+                    forceLogout('登录已过期，请重新登录');
+                    return;
+                }
+
                 if (!res.ok) throw new Error('加载失败');
                 historyCache = await res.json();
 
@@ -150,6 +276,11 @@
         refreshHistoryBtn.addEventListener('click', loadHistory);
 
         generateBtn.addEventListener('click', async () => {
+            if (!authToken) {
+                showLogin();
+                return;
+            }
+
             const task = taskInput.value.trim();
             if (!task) return alert('请输入分析任务！');
             if (isGenerating) {
@@ -180,9 +311,23 @@
             try {
                 const response = await fetch('/api/chat', {
                     method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
+                    headers: authHeaders({ 'Content-Type': 'application/json' }),
                     body: JSON.stringify({ message: task, thread_id: threadId })
                 });
+
+                if (response.status === 401) {
+                    forceLogout('登录已过期，请重新登录');
+                    return;
+                }
+
+                if (response.status === 429) {
+                    const errData = await response.json().catch(() => ({}));
+                    reportContainer.innerHTML = `<p class="text-red-400">请求过于频繁：${errData.detail || '请稍后再试'}</p>`;
+                    statusIcon.innerHTML = '🚫';
+                    statusText.innerHTML = '触发接口限流';
+                    statusText.className = 'text-red-400 font-bold text-sm';
+                    return;
+                }
 
                 if (!response.ok) throw new Error('请求失败: ' + response.status);
 
@@ -257,7 +402,14 @@
             }
         });
 
-        loadHistory();
+        // 初始化
+        if (authToken) {
+            currentUserEl.innerText = currentUser;
+            hideLogin();
+            loadHistory();
+        } else {
+            showLogin();
+        }
     </script>
 </body>
 </html>
